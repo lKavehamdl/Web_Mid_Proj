@@ -35,6 +35,9 @@ const WEATHER_CODE_MAP = {
 /* Active temperature unit ("C" or "F") */
 let currentUnit = "C";
 
+/* Cache time-to-live: 30 minutes in milliseconds */
+const CACHE_TTL_MS = 30 * 60 * 1000;
+
 /* DOM element references */
 const searchForm = document.getElementById("search-form");
 const cityInput = document.getElementById("city-input");
@@ -235,12 +238,65 @@ function renderForecast(dailyData) {
   forecastSection.hidden = daysCount === 0;
 }
 
+/* Build a localStorage cache key from city coordinates (not search text) */
+function getWeatherCacheKey(latitude, longitude) {
+  return `weather_${Number(latitude).toFixed(4)}_${Number(longitude).toFixed(4)}`;
+}
+
+/* Read cached weather data and timestamp from localStorage safely */
+function readWeatherCache(latitude, longitude) {
+  try {
+    const raw = localStorage.getItem(getWeatherCacheKey(latitude, longitude));
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.timestamp !== "number" || !parsed.data) {
+      return null;
+    }
+    return parsed;
+  } catch (error) {
+    return null;
+  }
+}
+
+/* Save weather response and fetch timestamp into localStorage */
+function writeWeatherCache(latitude, longitude, data) {
+  try {
+    const payload = {
+      timestamp: Date.now(),
+      data,
+    };
+    localStorage.setItem(getWeatherCacheKey(latitude, longitude), JSON.stringify(payload));
+  } catch (error) {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
 /* Load and render weather and 7-day forecast for a chosen city */
 async function loadWeatherForCity(city) {
+  const cached = readWeatherCache(city.latitude, city.longitude);
+  if (cached) {
+    const ageMs = Date.now() - cached.timestamp;
+    if (ageMs < CACHE_TTL_MS) {
+      const minutesAgo = Math.floor(ageMs / 60000);
+      renderCurrentWeather(city, cached.data);
+      renderForecast(cached.data.daily);
+      cacheBadge.textContent = "حافظه موقت";
+      cacheBadge.hidden = false;
+      showStatusMessage(
+        `داده از حافظه موقت نمایش داده شد (دریافت‌شده در ${minutesAgo} دقیقه پیش).`,
+        "info"
+      );
+      return;
+    }
+  }
+
   setLoadingState(true);
   showStatusMessage("در حال دریافت وضعیت هوا...", "info");
   try {
     const weatherData = await fetchWeather(city.latitude, city.longitude);
+    writeWeatherCache(city.latitude, city.longitude, weatherData);
     renderCurrentWeather(city, weatherData);
     renderForecast(weatherData.daily);
     clearStatusMessage();
