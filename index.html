@@ -15,7 +15,7 @@
     <!-- App header containing the title and temperature unit toggle button -->
     <header class="app-header">
       <h1 class="app-title">هوای شهر من</h1>
-      <button id="unit-toggle" class="unit-toggle" type="button" aria-label="تغییر یکای دما بین سلسیوس و فارنهایت">
+      <button id="unit-toggle" class="unit-toggle" type="button" aria-label="تغییر واحد دما بین سلسیوس و فارنهایت">
         °C
       </button>
     </header>
@@ -28,7 +28,7 @@
           id="city-input"
           class="city-input"
           type="text"
-          placeholder="نام شهر را وارد کنید (مثلاً تبریز یا Tabriz)"
+          placeholder="نام شهر را وارد کنید (مثلاً تهران یا Tehran)"
           autocomplete="off"
         >
         <button id="search-btn" class="search-btn" type="submit">جستجو</button>
@@ -91,13 +91,13 @@
     </section>
 
     <!-- Interactive Natural Earth world map with country zoom and city weather pins -->
-    <section id="world-map-section" class="world-map-section" aria-label="نقشه تعاملی جهان">
+    <section id="world-map-section" class="world-map-section" aria-label="نقشه جهان">
       <div class="map-header">
         <div>
           <h2 id="map-title" class="section-title">نقشه جهان — روی یک کشور کلیک کنید</h2>
           <p id="map-subtitle" class="map-subtitle">برای مشاهده وضعیت شهرها و بزرگ‌نمایی، کشور مورد نظر را انتخاب کنید.</p>
         </div>
-        <button id="map-reset-btn" class="map-reset-btn" type="button" hidden>بازگشت به نقشه جهان</button>
+        <button id="map-reset-btn" class="map-reset-btn" type="button" hidden>بازگشت</button>
       </div>
 
       <div id="map-viewport" class="map-viewport" dir="ltr">
@@ -107,7 +107,7 @@
             class="world-map-svg"
             viewBox="0 0 1000 500"
             role="img"
-            aria-label="نقشه مسطح جهان"
+            aria-label="نقشه جهان"
           >
             <defs>
               <linearGradient id="ocean-gradient" x1="0%" y1="0%" x2="100%" y2="100%">

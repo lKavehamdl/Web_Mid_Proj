@@ -404,10 +404,10 @@ async function loadWeatherForCity(city, options = { focusMap: true }) {
     if (ageMs < CACHE_TTL_MS) {
       const minutesAgo = Math.floor(ageMs / 60000);
       displayWeatherResult(city, cached.data, options);
-      cacheBadge.textContent = "حافظه موقت";
+      cacheBadge.textContent = "حافظه داخلی";
       cacheBadge.hidden = false;
       showStatusMessage(
-        `داده از حافظه موقت نمایش داده شد (دریافت‌شده در ${minutesAgo} دقیقه پیش).`,
+        `داده از حافظه داخلی نمایش داده شد (دریافت‌شده در ${minutesAgo} دقیقه پیش).`,
         "info"
       );
       return;
@@ -428,7 +428,7 @@ async function loadWeatherForCity(city, options = { focusMap: true }) {
       cacheBadge.textContent = "داده‌ی قدیمی";
       cacheBadge.hidden = false;
       showStatusMessage(
-        "خطا در دریافت داده جدید از سرور؛ داده‌ی قدیمی از حافظه موقت نمایش داده شد.",
+        "خطا در دریافت داده جدید از سرور؛ داده‌ی قدیمی از حافظه داخلی نمایش داده شد.",
         "warning"
       );
     } else {
@@ -1731,7 +1731,16 @@ async function handleCountryClick(country) {
       return;
     }
 
-    mapSubtitle.textContent = `${successfulResults.length} شهر مهم نمایش داده می‌شود. برای جزئیات، نشانگر هر شهر را لمس کنید یا برای پیش‌بینی هفت‌روزه روی آن کلیک کنید.`;
+    /* Convert country id to country name*/
+    const activeCountry = WORLD_COUNTRIES.find(
+        country => country.id === activeCountryId
+    );
+
+  const countryName = activeCountry?.nameFa || activeCountryId;
+
+  mapSubtitle.textContent =
+    `شهرهای مهم کشور ${countryName} نمایش داده شد. جهت بررسی جزئیات بیشتر روی شهر مد نظر خود کلیک کنید`;
+
   } catch (error) {
     if (activeCountryId === country.id) {
       mapSubtitle.textContent = "دریافت اطلاعات شهرهای این کشور با خطا مواجه شد. اتصال اینترنت را بررسی کنید.";
