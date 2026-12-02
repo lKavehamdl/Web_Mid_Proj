@@ -431,6 +431,200 @@ body {
   color: #475569;
 }
 
+/* Interactive flat world map card container */
+.world-map-section {
+  background-color: #ffffff;
+  border-radius: 20px;
+  padding: 18px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Header row above the map with title, subtitle, and reset zoom button */
+.map-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Helper subtitle under the map heading */
+.map-subtitle {
+  margin: 0;
+  font-size: 0.88rem;
+  color: #475569;
+}
+
+/* Button to smoothly zoom back out to the full flat world view */
+.map-reset-btn {
+  padding: 8px 14px;
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 500;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background-color: #f8fafc;
+  color: #0f172a;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+/* Hover state for the map reset zoom button */
+.map-reset-btn:hover {
+  background-color: #eff6ff;
+  border-color: #93c5fd;
+}
+
+/* Clipped map viewport preserving a 2:1 equirectangular aspect ratio */
+.map-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid #cbd5e1;
+  background-color: #bfdbfe;
+}
+
+/* Transformable map stage animated smoothly when zooming into a country */
+.map-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 0;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Inline SVG filling the map stage */
+.world-map-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Ocean backdrop rectangle inside the SVG map */
+.map-ocean {
+  fill: #dbeafe;
+}
+
+/* Subtle latitude/longitude grid lines inside the SVG map */
+.map-graticule-line {
+  stroke: rgba(148, 163, 184, 0.35);
+  stroke-width: 0.6;
+  fill: none;
+}
+
+/* Default styling and hover transition for clickable country polygons */
+.map-country {
+  fill: #e2e8f0;
+  stroke: #94a3b8;
+  stroke-width: 0.8;
+  cursor: pointer;
+  transition: fill 0.2s ease, stroke 0.2s ease;
+}
+
+/* Highlight country polygon on hover or keyboard focus */
+.map-country:hover,
+.map-country:focus-visible {
+  fill: #93c5fd;
+  stroke: #1d4ed8;
+  outline: none;
+}
+
+/* Active zoomed-in country highlight */
+.map-country.is-active {
+  fill: #60a5fa;
+  stroke: #1e40af;
+  stroke-width: 1.1;
+}
+
+/* Overlay container holding city weather pins above the SVG */
+.map-cities-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Individual city pin with inverse zoom scale so labels remain crisp when zoomed in */
+.map-city-pin {
+  position: absolute;
+  pointer-events: auto;
+  transform: translate(-50%, -50%) scale(calc(1 / var(--map-scale, 1)));
+  transform-origin: center center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid #1e40af;
+  background-color: rgba(255, 255, 255, 0.94);
+  color: #0f172a;
+  font-family: "Vazirmatn", Tahoma, sans-serif;
+  font-size: 0.72rem;
+  font-weight: 500;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.18);
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+/* Highlight city pin on hover or keyboard focus */
+.map-city-pin:hover,
+.map-city-pin:focus-visible {
+  background-color: #eff6ff;
+  border-color: #2563eb;
+  z-index: 5;
+  outline: none;
+}
+
+/* Highlighted pin style for a city selected via search */
+.map-city-pin.is-highlighted {
+  background-color: #2563eb;
+  border-color: #1e3a8a;
+  color: #ffffff;
+  z-index: 4;
+}
+
+/* Floating detailed weather popup shown next to a hovered city pin */
+.map-city-popup {
+  position: absolute;
+  z-index: 10;
+  min-width: 190px;
+  max-width: 240px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background-color: rgba(15, 23, 42, 0.94);
+  color: #f8fafc;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.3);
+  pointer-events: none;
+}
+
+/* City title inside the map hover popup */
+.map-popup-title {
+  margin: 0 0 4px;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+/* Weather condition line inside the map hover popup */
+.map-popup-condition {
+  margin: 0 0 6px;
+  color: #93c5fd;
+}
+
+/* Metric rows inside the map hover popup */
+.map-popup-row {
+  margin: 0;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 /* Responsive layout below 600px: stack cards vertically with zero horizontal scroll */
 @media (max-width: 599px) {
   /* Stack search input and button vertically on narrow viewports */
@@ -454,5 +648,16 @@ body {
     justify-content: space-between;
     text-align: right;
     padding: 12px 14px;
+  }
+
+  /* Adjust map padding and city pin text size on narrow screens */
+  .world-map-section {
+    padding: 12px;
+  }
+
+  /* Keep city pins compact on mobile viewports */
+  .map-city-pin {
+    font-size: 0.65rem;
+    padding: 2px 6px;
   }
 }

@@ -89,6 +89,35 @@
       <h2 class="section-title">پیش‌بینی هفت روز آینده</h2>
       <div id="forecast-grid" class="forecast-grid"></div>
     </section>
+
+    <!-- Interactive flat world map with country zoom and city weather pins -->
+    <section id="world-map-section" class="world-map-section" aria-label="نقشه تعاملی جهان">
+      <div class="map-header">
+        <div>
+          <h2 id="map-title" class="section-title">نقشه جهان — روی یک کشور کلیک کنید</h2>
+          <p id="map-subtitle" class="map-subtitle">برای مشاهده وضعیت شهرها و بزرگ‌نمایی، کشور مورد نظر را انتخاب کنید.</p>
+        </div>
+        <button id="map-reset-btn" class="map-reset-btn" type="button" hidden>بازگشت به نقشه جهان</button>
+      </div>
+
+      <div id="map-viewport" class="map-viewport" dir="ltr">
+        <div id="map-stage" class="map-stage">
+          <svg
+            id="world-map-svg"
+            class="world-map-svg"
+            viewBox="0 0 1000 500"
+            role="img"
+            aria-label="نقشه مسطح جهان"
+          >
+            <rect class="map-ocean" x="0" y="0" width="1000" height="500"></rect>
+            <g id="map-graticules-layer" class="map-graticules"></g>
+            <g id="map-countries-layer" class="map-countries"></g>
+          </svg>
+          <div id="map-cities-layer" class="map-cities-layer"></div>
+        </div>
+        <div id="map-city-popup" class="map-city-popup" dir="rtl" role="tooltip" hidden></div>
+      </div>
+    </section>
   </main>
 </body>
 </html>
