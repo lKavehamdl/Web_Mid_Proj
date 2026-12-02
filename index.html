@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>هوای شهر من</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <main class="app-container">
+    <!-- سرصفحه شامل عنوان برنامه و دکمه تغییر یکای دما -->
+    <header class="app-header">
+      <h1 class="app-title">هوای شهر من</h1>
+      <button id="unit-toggle" class="unit-toggle" type="button" aria-label="تغییر یکای دما بین سلسیوس و فارنهایت">
+        °C
+      </button>
+    </header>
+
+    <!-- بخش ۱: فرم جستجوی شهر -->
+    <section class="search-section" aria-label="جستجوی شهر">
+      <form id="search-form" class="search-form" novalidate>
+        <label class="visually-hidden" for="city-input">نام شهر</label>
+        <input
+          id="city-input"
+          class="city-input"
+          type="text"
+          placeholder="نام شهر را وارد کنید (مثلاً تبریز یا Tabriz)"
+          autocomplete="off"
+        >
+        <button id="search-btn" class="search-btn" type="submit">جستجو</button>
+      </form>
+
+      <!-- دکمه‌های پنج شهر آخر مشاهده‌شده زیر فرم جستجو -->
+      <div id="recent-cities-section" class="recent-cities-section" hidden>
+        <span class="recent-label">شهرهای اخیر:</span>
+        <div id="recent-cities-list" class="recent-cities-list"></div>
+      </div>
+    </section>
+
+    <!-- ناحیه نمایش پیام‌ها، خطاها و وضعیت حافظه موقت -->
+    <div id="status-message" class="status-message" role="status" aria-live="polite" hidden></div>
+
+    <!-- بخش ۲: فهرست انتخاب شهر در صورت وجود بیش از یک نتیجه -->
+    <section id="city-selection-section" class="city-selection" aria-label="انتخاب شهر" hidden>
+      <h2 class="section-title">نتایج جستجو — یک شهر را انتخاب کنید:</h2>
+      <ul id="city-list" class="city-list"></ul>
+    </section>
+
+    <!-- بخش ۳: کارت بزرگ وضعیت هوای فعلی -->
+    <section id="current-weather-card" class="current-weather is-day" aria-label="وضعیت هوای فعلی" hidden>
+      <div class="current-header">
+        <div>
+          <h2 id="current-city-name" class="current-city-name"></h2>
+          <p id="current-country" class="current-country"></p>
+        </div>
+        <span id="cache-badge" class="cache-badge" hidden></span>
+      </div>
+
+      <div class="current-main">
+        <span id="current-icon" class="current-icon" aria-hidden="true"></span>
+        <div class="current-temp-group">
+          <span id="current-temp" class="current-temp"></span>
+          <p id="current-condition" class="current-condition"></p>
+        </div>
+      </div>
+
+      <div class="current-details">
+        <div class="detail-item">
+          <span class="detail-label">دمای احساسی</span>
+          <span id="apparent-temp" class="detail-value"></span>
+        </div>
+        <div class="detail-item">
+          <span class="detail-label">رطوبت</span>
+          <span id="current-humidity" class="detail-value"></span>
+        </div>
+        <div class="detail-item">
+          <span class="detail-label">سرعت باد</span>
+          <span id="current-wind" class="detail-value"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- بخش ۴: پیش‌بینی هفت روز آینده -->
+    <section id="forecast-section" class="forecast-section" aria-label="پیش‌بینی هفت روز آینده" hidden>
+      <h2 class="section-title">پیش‌بینی هفت روز آینده</h2>
+      <div id="forecast-grid" class="forecast-grid"></div>
+    </section>
+  </main>
+</body>
+</html>
