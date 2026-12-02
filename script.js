@@ -32,16 +32,26 @@ const WEATHER_CODE_MAP = {
   99: { description: "رعد و برق", icon: "⛈️" },
 };
 
-/* Active temperature unit ("C" or "F") */
+/* Storage keys for user preferences and recent cities */
+const UNIT_STORAGE_KEY = "weather_unit_preference";
+const RECENT_CITIES_STORAGE_KEY = "weather_recent_cities";
+const MAX_RECENT_CITIES = 5;
+
+/* Active temperature unit ("C" or "F") and last rendered weather state */
 let currentUnit = "C";
+let lastLoadedCity = null;
+let lastLoadedWeather = null;
 
 /* Cache time-to-live: 30 minutes in milliseconds */
 const CACHE_TTL_MS = 30 * 60 * 1000;
 
 /* DOM element references */
+const unitToggleBtn = document.getElementById("unit-toggle");
 const searchForm = document.getElementById("search-form");
 const cityInput = document.getElementById("city-input");
 const searchBtn = document.getElementById("search-btn");
+const recentCitiesSection = document.getElementById("recent-cities-section");
+const recentCitiesList = document.getElementById("recent-cities-list");
 const statusMessage = document.getElementById("status-message");
 const citySelectionSection = document.getElementById("city-selection-section");
 const cityList = document.getElementById("city-list");
@@ -175,7 +185,6 @@ function renderCurrentWeather(city, weatherData) {
 
   currentCityName.textContent = city.name;
   currentCountry.textContent = city.country || "";
-  cacheBadge.hidden = true;
 
   currentIcon.textContent = weatherInfo.icon;
   currentTemp.textContent = formatTemperature(current.temperature_2m, currentUnit);
@@ -273,6 +282,113 @@ function writeWeatherCache(latitude, longitude, data) {
   }
 }
 
+/* Read the persisted temperature unit ("C" or "F") from localStorage */
+function loadSavedUnit() {
+  try {
+    const saved = localStorage.getItem(UNIT_STORAGE_KEY);
+    if (saved === "F" || saved === "C") {
+      currentUnit = saved;
+    }
+  } catch (error) {
+    currentUnit = "C";
+  }
+  updateUnitToggleButton();
+}
+
+/* Update the unit toggle button label and accessible title */
+function updateUnitToggleButton() {
+  unitToggleBtn.textContent = currentUnit === "F" ? "°F" : "°C";
+  unitToggleBtn.title = currentUnit === "F" ? "تغییر به سلسیوس" : "تغییر به فارنهایت";
+}
+
+/* Toggle between Celsius and Fahrenheit without re-fetching API data */
+function handleUnitToggle() {
+  currentUnit = currentUnit === "C" ? "F" : "C";
+  updateUnitToggleButton();
+  try {
+    localStorage.setItem(UNIT_STORAGE_KEY, currentUnit);
+  } catch (error) {
+    // Ignore storage errors
+  }
+
+  if (lastLoadedCity && lastLoadedWeather) {
+    renderCurrentWeather(lastLoadedCity, lastLoadedWeather);
+    renderForecast(lastLoadedWeather.daily);
+  }
+  hideMapCityPopup();
+}
+
+/* Read the list of up to 5 recently viewed cities from localStorage */
+function readRecentCities() {
+  try {
+    const raw = localStorage.getItem(RECENT_CITIES_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+/* Add a viewed city to the top of the recent 5 cities list and persist it */
+function saveRecentCity(city) {
+  const normalized = {
+    name: city.name,
+    country: city.country || "",
+    admin1: city.admin1 || "",
+    latitude: city.latitude,
+    longitude: city.longitude,
+  };
+  const targetKey = getWeatherCacheKey(normalized.latitude, normalized.longitude);
+  const existing = readRecentCities().filter(
+    (item) => getWeatherCacheKey(item.latitude, item.longitude) !== targetKey
+  );
+  const updated = [normalized, ...existing].slice(0, MAX_RECENT_CITIES);
+  try {
+    localStorage.setItem(RECENT_CITIES_STORAGE_KEY, JSON.stringify(updated));
+  } catch (error) {
+    // Ignore storage errors
+  }
+  renderRecentCities();
+}
+
+/* Render recent 5 city quick-select buttons below the search form */
+function renderRecentCities() {
+  const cities = readRecentCities();
+  recentCitiesList.innerHTML = "";
+
+  if (cities.length === 0) {
+    recentCitiesSection.hidden = true;
+    return;
+  }
+
+  cities.forEach((city) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "recent-city-btn";
+    button.textContent = city.name;
+    button.title = [city.name, city.admin1, city.country].filter(Boolean).join("، ");
+    button.addEventListener("click", () => {
+      hideCitySelection();
+      loadWeatherForCity(city);
+    });
+    recentCitiesList.appendChild(button);
+  });
+
+  recentCitiesSection.hidden = false;
+}
+
+/* Render weather data into the main card, 7-day forecast, map, and recent cities */
+function displayWeatherResult(city, weatherData, options = { focusMap: true }) {
+  lastLoadedCity = city;
+  lastLoadedWeather = weatherData;
+  renderCurrentWeather(city, weatherData);
+  renderForecast(weatherData.daily);
+  saveRecentCity(city);
+  if (options.focusMap !== false) {
+    focusCityOnMap(city, weatherData);
+  }
+}
+
 /* Load and render weather and 7-day forecast for a chosen city */
 async function loadWeatherForCity(city, options = { focusMap: true }) {
   const cached = readWeatherCache(city.latitude, city.longitude);
@@ -280,11 +396,7 @@ async function loadWeatherForCity(city, options = { focusMap: true }) {
     const ageMs = Date.now() - cached.timestamp;
     if (ageMs < CACHE_TTL_MS) {
       const minutesAgo = Math.floor(ageMs / 60000);
-      renderCurrentWeather(city, cached.data);
-      renderForecast(cached.data.daily);
-      if (options.focusMap !== false) {
-        focusCityOnMap(city, cached.data);
-      }
+      displayWeatherResult(city, cached.data, options);
       cacheBadge.textContent = "حافظه موقت";
       cacheBadge.hidden = false;
       showStatusMessage(
@@ -300,14 +412,21 @@ async function loadWeatherForCity(city, options = { focusMap: true }) {
   try {
     const weatherData = await fetchWeather(city.latitude, city.longitude);
     writeWeatherCache(city.latitude, city.longitude, weatherData);
-    renderCurrentWeather(city, weatherData);
-    renderForecast(weatherData.daily);
-    if (options.focusMap !== false) {
-      focusCityOnMap(city, weatherData);
-    }
+    cacheBadge.hidden = true;
+    displayWeatherResult(city, weatherData, options);
     clearStatusMessage();
   } catch (error) {
-    showStatusMessage("دریافت وضعیت هوا با خطا مواجه شد. لطفاً دوباره تلاش کنید.", "error");
+    if (cached) {
+      displayWeatherResult(city, cached.data, options);
+      cacheBadge.textContent = "داده‌ی قدیمی";
+      cacheBadge.hidden = false;
+      showStatusMessage(
+        "خطا در دریافت داده جدید از سرور؛ داده‌ی قدیمی از حافظه موقت نمایش داده شد.",
+        "warning"
+      );
+    } else {
+      showStatusMessage("دریافت وضعیت هوا با خطا مواجه شد. لطفاً دوباره تلاش کنید.", "error");
+    }
   } finally {
     setLoadingState(false);
   }
@@ -355,8 +474,11 @@ async function handleSearchSubmit(event) {
   }
 }
 
-/* Attach event listener to the search form */
+/* Attach event listeners and restore persisted unit & recent cities on startup */
+unitToggleBtn.addEventListener("click", handleUnitToggle);
 searchForm.addEventListener("submit", handleSearchSubmit);
+loadSavedUnit();
+renderRecentCities();
 
 /* ============================================================================
    Phase 6: Interactive Flat World Map (No External Libraries)
