@@ -485,8 +485,9 @@ body {
   aspect-ratio: 2 / 1;
   border-radius: 14px;
   overflow: hidden;
-  border: 1px solid #cbd5e1;
-  background-color: #bfdbfe;
+  border: 1px solid #b8cbd3;
+  background: linear-gradient(145deg, #e5f1f3 0%, #cbdfe8 52%, #b8d2df 100%);
+  isolation: isolate;
 }
 
 /* Transformable map stage animated smoothly when zooming into a country */
@@ -505,9 +506,9 @@ body {
   height: 100%;
 }
 
-/* Ocean backdrop rectangle inside the SVG map */
+/* Ocean backdrop rectangle uses the SVG linear gradient declared in index.html */
 .map-ocean {
-  fill: #dbeafe;
+  fill: url("#ocean-gradient");
 }
 
 /* Subtle latitude/longitude grid lines inside the SVG map */
@@ -519,26 +520,30 @@ body {
 
 /* Default styling and hover transition for clickable country polygons */
 .map-country {
-  fill: #e2e8f0;
+  fill: #e6ede4;
   stroke: #94a3b8;
-  stroke-width: 0.8;
+  stroke-width: 0.72;
   cursor: pointer;
-  transition: fill 0.2s ease, stroke 0.2s ease;
+  vector-effect: non-scaling-stroke;
+  transition: fill 0.2s ease, stroke 0.2s ease, filter 0.2s ease;
 }
 
 /* Highlight country polygon on hover or keyboard focus */
 .map-country:hover,
 .map-country:focus-visible {
-  fill: #93c5fd;
-  stroke: #1d4ed8;
+  fill: #c3d9c4;
+  stroke: #527b6b;
+  stroke-width: 1.05;
+  filter: brightness(1.025);
   outline: none;
 }
 
 /* Active zoomed-in country highlight */
 .map-country.is-active {
-  fill: #60a5fa;
-  stroke: #1e40af;
-  stroke-width: 1.1;
+  fill: #8ebc98;
+  stroke: #3d7050;
+  stroke-width: 1.25;
+  filter: drop-shadow(0 1px 3px rgba(31, 65, 47, 0.35));
 }
 
 /* Overlay container holding city weather pins above the SVG */
@@ -586,6 +591,25 @@ body {
   border-color: #1e3a8a;
   color: #ffffff;
   z-index: 4;
+}
+
+
+/* Floating Persian country-name tooltip shown before a map country is clicked */
+.map-country-tooltip {
+  position: absolute;
+  z-index: 11;
+  max-width: min(220px, calc(100% - 16px));
+  padding: 6px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.4;
+  box-shadow: 0 5px 16px rgba(15, 23, 42, 0.2);
+  pointer-events: none;
+  white-space: normal;
 }
 
 /* Floating detailed weather popup shown next to a hovered city pin */
@@ -659,5 +683,11 @@ body {
   .map-city-pin {
     font-size: 0.65rem;
     padding: 2px 6px;
+  }
+
+  /* Use a narrower tooltip width on small screens */
+  .map-country-tooltip {
+    font-size: 0.72rem;
+    padding: 5px 8px;
   }
 }

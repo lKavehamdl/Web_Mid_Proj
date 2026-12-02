@@ -124,9 +124,16 @@ function setLoadingState(isLoading) {
 }
 
 /* Fetch matching cities from the Open-Meteo geocoding API */
-async function searchCities(cityName) {
-  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=5&language=fa`;
-  const response = await fetch(url);
+async function searchCities(cityName, countryCode = "") {
+  const parameters = new URLSearchParams({
+    name: cityName,
+    count: "5",
+    language: "fa",
+  });
+  if (countryCode) {
+    parameters.set("countryCode", countryCode);
+  }
+  const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${parameters.toString()}`);
   if (!response.ok) {
     throw new Error(`Geocoding request failed with status ${response.status}`);
   }
@@ -481,15 +488,22 @@ loadSavedUnit();
 renderRecentCities();
 
 /* ============================================================================
-   Phase 6: Interactive Flat World Map (No External Libraries)
+   Phase 6: Natural Earth Interactive World Map (No mapping library)
    ============================================================================ */
 
 /* World map SVG dimensions matching the 2:1 equirectangular viewBox */
 const MAP_WIDTH = 1000;
 const MAP_HEIGHT = 500;
 const SVG_NS = "http://www.w3.org/2000/svg";
+const MAX_MAP_CITIES_PER_COUNTRY = 10;
 
-/* DOM references for the interactive flat world map */
+/* Natural Earth public GeoJSON assets; no data files are added to the project */
+const NATURAL_EARTH_COUNTRIES_URL =
+  "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_admin_0_countries.geojson";
+const NATURAL_EARTH_PLACES_URL =
+  "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_populated_places.geojson";
+
+/* DOM references for the interactive world map */
 const mapTitle = document.getElementById("map-title");
 const mapSubtitle = document.getElementById("map-subtitle");
 const mapResetBtn = document.getElementById("map-reset-btn");
@@ -499,13 +513,10 @@ const mapGraticulesLayer = document.getElementById("map-graticules-layer");
 const mapCountriesLayer = document.getElementById("map-countries-layer");
 const mapCitiesLayer = document.getElementById("map-cities-layer");
 const mapCityPopup = document.getElementById("map-city-popup");
+const mapCountryTooltip = document.getElementById("map-country-tooltip");
 
-/* Active map zoom transform state */
-let activeMapTransform = { scale: 1, txPct: 0, tyPct: 0 };
-let activeCountryId = null;
-
-/* Curated flat-map country polygons ([lon, lat]) and major cities */
-const WORLD_COUNTRIES = [
+/* Small offline fallback used only when the Natural Earth GeoJSON cannot be loaded */
+const LEGACY_WORLD_COUNTRIES = [
   {
     id: "IR",
     nameFa: "ایران",
@@ -788,45 +799,399 @@ const WORLD_COUNTRIES = [
   }
 ];
 
-/* Project geographic coordinates [lon, lat] onto the 1000x500 equirectangular SVG */
+/* Active map zoom state and lazily loaded map data */
+let activeMapTransform = { scale: 1, txPct: 0, tyPct: 0 };
+let activeCountryId = null;
+let WORLD_COUNTRIES = LEGACY_WORLD_COUNTRIES.map((country) => {
+  const geometry = buildCountryGeometry(country.polygons || [], 1);
+  return {
+    ...country,
+    iso2: country.id,
+    iso3: "",
+    uid: country.id,
+    path: geometry.d,
+    bbox: geometry.bbox,
+    zoomBbox: geometry.zoomBbox,
+  };
+});
+let POPULATED_CITY_SEEDS = new Map();
+const MAP_CITY_GEOCODE_CACHE = new Map();
+
+/* Persian fallbacks cover common codes if a translation is absent in Natural Earth */
+const FALLBACK_COUNTRY_NAMES_FA = {
+  AE: "امارات متحده عربی",
+  AR: "آرژانتین",
+  AU: "استرالیا",
+  BR: "برزیل",
+  CA: "کانادا",
+  CN: "چین",
+  DE: "آلمان",
+  EG: "مصر",
+  ES: "اسپانیا",
+  FR: "فرانسه",
+  GB: "بریتانیا",
+  IN: "هند",
+  IQ: "عراق",
+  IR: "ایران",
+  IT: "ایتالیا",
+  JP: "ژاپن",
+  KR: "کره جنوبی",
+  RU: "روسیه",
+  SA: "عربستان سعودی",
+  TR: "ترکیه",
+  US: "ایالات متحده آمریکا",
+};
+
+/* Return a valid two-letter ISO country code, or an empty string */
+function normalizeIso2(value) {
+  const code = String(value || "").trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(code) ? code : "";
+}
+
+/* Return a valid three-letter ISO country code, or an empty string */
+function normalizeIso3(value) {
+  const code = String(value || "").trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(code) ? code : "";
+}
+
+/* Convert a ring into a polygon clipped at the antimeridian when necessary */
+function clipRingAtLongitude(ring, longitude, keepGreater) {
+  if (ring.length < 3) {
+    return [];
+  }
+
+  const output = [];
+  let previous = ring[ring.length - 1];
+  let previousInside = keepGreater
+    ? previous[0] >= longitude
+    : previous[0] <= longitude;
+
+  ring.forEach((current) => {
+    const currentInside = keepGreater
+      ? current[0] >= longitude
+      : current[0] <= longitude;
+
+    if (currentInside !== previousInside) {
+      const deltaLongitude = current[0] - previous[0];
+      if (Math.abs(deltaLongitude) > 0.000001) {
+        const ratio = (longitude - previous[0]) / deltaLongitude;
+        const latitude = previous[1] + (current[1] - previous[1]) * ratio;
+        output.push([longitude, latitude]);
+      }
+    }
+
+    if (currentInside) {
+      output.push(current);
+    }
+
+    previous = current;
+    previousInside = currentInside;
+  });
+
+  return output;
+}
+
+/* Split rings that cross +180/-180 so an SVG edge never spans the whole map */
+function splitAntimeridianRing(sourceRing) {
+  const points = (Array.isArray(sourceRing) ? sourceRing : [])
+    .filter((point) => Array.isArray(point) && point.length >= 2)
+    .map(([longitude, latitude]) => [Number(longitude), Number(latitude)])
+    .filter(([longitude, latitude]) => Number.isFinite(longitude) && Number.isFinite(latitude));
+
+  if (points.length < 3) {
+    return [];
+  }
+
+  if (
+    points.length > 3 &&
+    Math.abs(points[0][0] - points[points.length - 1][0]) < 0.000001 &&
+    Math.abs(points[0][1] - points[points.length - 1][1]) < 0.000001
+  ) {
+    points.pop();
+  }
+
+  const unwrapped = [];
+  points.forEach(([rawLongitude, latitude]) => {
+    let longitude = rawLongitude;
+    if (unwrapped.length > 0) {
+      const previousLongitude = unwrapped[unwrapped.length - 1][0];
+      while (longitude - previousLongitude > 180) longitude -= 360;
+      while (longitude - previousLongitude < -180) longitude += 360;
+    }
+    unwrapped.push([longitude, latitude]);
+  });
+
+  const firstLongitude = unwrapped[0][0];
+  let closingLongitude = firstLongitude;
+  const lastLongitude = unwrapped[unwrapped.length - 1][0];
+  while (closingLongitude - lastLongitude > 180) closingLongitude -= 360;
+  while (closingLongitude - lastLongitude < -180) closingLongitude += 360;
+  unwrapped.push([closingLongitude, unwrapped[0][1]]);
+
+  const minimumLongitude = Math.min(...unwrapped.map((point) => point[0]));
+  const maximumLongitude = Math.max(...unwrapped.map((point) => point[0]));
+  const firstBand = Math.floor((minimumLongitude + 180) / 360);
+  const lastBand = Math.floor((maximumLongitude + 180) / 360);
+  const splitRings = [];
+
+  for (let band = firstBand; band <= lastBand; band += 1) {
+    const leftBoundary = -180 + band * 360;
+    const rightBoundary = 180 + band * 360;
+    let clipped = clipRingAtLongitude(unwrapped, leftBoundary, true);
+    clipped = clipRingAtLongitude(clipped, rightBoundary, false);
+
+    if (clipped.length < 3) {
+      continue;
+    }
+
+    const shifted = clipped.map(([longitude, latitude]) => [
+      Math.max(-180, Math.min(180, longitude - band * 360)),
+      Math.max(-90, Math.min(90, latitude)),
+    ]);
+    const compact = shifted.filter((point, index) => {
+      if (index === 0) return true;
+      const previous = shifted[index - 1];
+      return (
+        Math.abs(point[0] - previous[0]) > 0.000001 ||
+        Math.abs(point[1] - previous[1]) > 0.000001
+      );
+    });
+
+    if (compact.length >= 3) {
+      splitRings.push(compact);
+    }
+  }
+
+  return splitRings.length > 0 ? splitRings : [points];
+}
+
+/* Project geographic coordinates [longitude, latitude] to the SVG viewBox */
 function projectLonLat(longitude, latitude) {
-  const x = ((longitude + 180) / 360) * MAP_WIDTH;
-  const y = ((90 - latitude) / 180) * MAP_HEIGHT;
+  const safeLongitude = Math.max(-180, Math.min(180, longitude));
+  const safeLatitude = Math.max(-90, Math.min(90, latitude));
+  const x = ((safeLongitude + 180) / 360) * MAP_WIDTH;
+  const y = ((90 - safeLatitude) / 180) * MAP_HEIGHT;
   return { x, y };
 }
 
-/* Convert a country's coordinate polygons into an SVG path d string and bounding box */
-function buildCountryGeometry(polygons) {
+/* Convert polygon rings to compact SVG paths and calculate useful zoom bounds */
+function buildCountryGeometry(rings, precision = 1) {
   let minX = MAP_WIDTH;
   let minY = MAP_HEIGHT;
   let maxX = 0;
   let maxY = 0;
+  let largestRingArea = 0;
+  let zoomBbox = null;
   const pathParts = [];
+  const factor = 10 ** precision;
 
-  polygons.forEach((ring) => {
-    const ringCommands = ring.map(([lon, lat], idx) => {
-      const { x, y } = projectLonLat(lon, lat);
+  rings.forEach((ring) => {
+    if (!Array.isArray(ring) || ring.length < 3) return;
+
+    const projected = ring.map(([longitude, latitude]) => {
+      const roundedLongitude = Math.round(longitude * factor) / factor;
+      const roundedLatitude = Math.round(latitude * factor) / factor;
+      return projectLonLat(roundedLongitude, roundedLatitude);
+    });
+
+    let ringMinX = MAP_WIDTH;
+    let ringMinY = MAP_HEIGHT;
+    let ringMaxX = 0;
+    let ringMaxY = 0;
+    const ringCommands = projected.map(({ x, y }, index) => {
+      ringMinX = Math.min(ringMinX, x);
+      ringMinY = Math.min(ringMinY, y);
+      ringMaxX = Math.max(ringMaxX, x);
+      ringMaxY = Math.max(ringMaxY, y);
       minX = Math.min(minX, x);
       minY = Math.min(minY, y);
       maxX = Math.max(maxX, x);
       maxY = Math.max(maxY, y);
-      const prefix = idx === 0 ? "M" : "L";
-      return `${prefix}${x.toFixed(1)},${y.toFixed(1)}`;
+      return `${index === 0 ? "M" : "L"}${x.toFixed(2)},${y.toFixed(2)}`;
     });
+
+    const ringArea = Math.max(0, ringMaxX - ringMinX) * Math.max(0, ringMaxY - ringMinY);
+    if (ringArea > largestRingArea) {
+      largestRingArea = ringArea;
+      zoomBbox = {
+        minX: ringMinX,
+        minY: ringMinY,
+        maxX: ringMaxX,
+        maxY: ringMaxY,
+      };
+    }
     pathParts.push(`${ringCommands.join(" ")} Z`);
   });
+
+  if (pathParts.length === 0) {
+    return { d: "", bbox: null, zoomBbox: null };
+  }
 
   return {
     d: pathParts.join(" "),
     bbox: { minX, minY, maxX, maxY },
+    zoomBbox: zoomBbox || { minX, minY, maxX, maxY },
   };
+}
+
+/* Extract every outer and inner ring from a GeoJSON Polygon or MultiPolygon */
+function getGeoJsonPolygonRings(geometry) {
+  if (!geometry || !geometry.coordinates) return [];
+
+  let polygonGroups = [];
+  if (geometry.type === "Polygon") {
+    polygonGroups = [geometry.coordinates];
+  } else if (geometry.type === "MultiPolygon") {
+    polygonGroups = geometry.coordinates;
+  } else {
+    return [];
+  }
+
+  return polygonGroups.flatMap((polygon) =>
+    (Array.isArray(polygon) ? polygon : []).flatMap((ring) => splitAntimeridianRing(ring))
+  );
+}
+
+/* Convert Natural Earth features into the compact records used by the map */
+function parseNaturalEarthCountries(geoJson) {
+  const features = Array.isArray(geoJson && geoJson.features) ? geoJson.features : [];
+  const countries = [];
+
+  features.forEach((feature, index) => {
+    const properties = feature.properties || {};
+    const rings = getGeoJsonPolygonRings(feature.geometry);
+    if (rings.length === 0) return;
+
+    const rawPoints = rings.flat();
+    const longitudes = rawPoints.map((point) => point[0]);
+    const latitudes = rawPoints.map((point) => point[1]);
+    const rawWidth = Math.max(...longitudes) - Math.min(...longitudes);
+    const rawHeight = Math.max(...latitudes) - Math.min(...latitudes);
+
+    /* Keep sub-degree country outlines precise enough to remain clickable */
+    const coordinatePrecision = rawWidth < 0.8 && rawHeight < 0.8 ? 3 : 1;
+    const geometry = buildCountryGeometry(rings, coordinatePrecision);
+    if (!geometry.d || !geometry.bbox) return;
+
+    const iso2 =
+      normalizeIso2(properties.ISO_A2_EH) ||
+      normalizeIso2(properties.ISO_A2) ||
+      normalizeIso2(properties.POSTAL);
+    const iso3 =
+      normalizeIso3(properties.ADM0_A3) ||
+      normalizeIso3(properties.ISO_A3_EH) ||
+      normalizeIso3(properties.ISO_A3);
+    const nameFa =
+      String(properties.NAME_FA || "").trim() ||
+      FALLBACK_COUNTRY_NAMES_FA[iso2] ||
+      String(properties.NAME_EN || properties.NAME || properties.ADMIN || "").trim();
+    const nameEn = String(properties.NAME_EN || properties.NAME || properties.ADMIN || nameFa).trim();
+    const capitalValue = String(properties.CAPITAL || "").trim();
+    const capital = capitalValue === "-99" ? "" : capitalValue;
+    const uid = `${iso2 || iso3 || "NE"}-${index}`;
+
+    countries.push({
+      id: uid,
+      uid,
+      iso2,
+      iso3,
+      nameFa,
+      nameEn,
+      capital,
+      rings,
+      path: geometry.d,
+      bbox: geometry.bbox,
+      zoomBbox: geometry.zoomBbox,
+      coordinatePrecision,
+      cities: [],
+    });
+  });
+
+  return countries;
+}
+
+/* Build a country-code index and retain major Natural Earth populated places */
+function indexPopulatedPlaces(geoJson, countries) {
+  const seedsByCountry = new Map();
+  const countryByIso3 = new Map();
+  countries.forEach((country) => {
+    if (country.iso3 && country.iso2) {
+      countryByIso3.set(country.iso3, country.iso2);
+    }
+  });
+
+  const features = Array.isArray(geoJson && geoJson.features) ? geoJson.features : [];
+  features.forEach((feature) => {
+    const properties = feature.properties || {};
+    const coordinates = feature.geometry && feature.geometry.coordinates;
+    if (
+      !Array.isArray(coordinates) ||
+      coordinates.length < 2 ||
+      !Number.isFinite(Number(coordinates[0])) ||
+      !Number.isFinite(Number(coordinates[1]))
+    ) {
+      return;
+    }
+
+    const iso2 =
+      normalizeIso2(properties.ISO_A2) ||
+      countryByIso3.get(normalizeIso3(properties.ADM0_A3)) ||
+      countryByIso3.get(normalizeIso3(properties.SOV_A3)) ||
+      "";
+    const name = String(properties.NAME || properties.NAMEASCII || "").trim();
+    if (!iso2 || !name) return;
+
+    /* Keep major settlements and administrative capitals, not every small town */
+    const featureClass = String(properties.FEATURECLA || "").trim().toLowerCase();
+    const scaleRankValue = Number(properties.SCALERANK);
+    const scaleRank = Number.isFinite(scaleRankValue) ? scaleRankValue : 99;
+    const isCapital =
+      Number(properties.ADM0CAP) === 1 ||
+      Number(properties.CAPALT) === 1 ||
+      featureClass.includes("capital");
+    const isWorldCity = Number(properties.WORLDCITY) === 1;
+    const isMegaCity = Number(properties.MEGACITY) === 1;
+    const isTopRanked = scaleRank <= 4;
+    if (!isCapital && !isWorldCity && !isMegaCity && !isTopRanked) return;
+
+    const populationValue = Number(
+      properties.POP_MAX || properties.GN_POP || properties.POP2025 || 0
+    );
+    const seed = {
+      name,
+      latitude: Number(coordinates[1]),
+      longitude: Number(coordinates[0]),
+      population: Number.isFinite(populationValue) ? populationValue : 0,
+      isCapital,
+      isWorldCity,
+      isMegaCity,
+      scaleRank,
+    };
+    const list = seedsByCountry.get(iso2) || [];
+    list.push(seed);
+    seedsByCountry.set(iso2, list);
+  });
+
+  seedsByCountry.forEach((list) => {
+    list.sort((a, b) => b.population - a.population);
+  });
+  return seedsByCountry;
+}
+
+/* Fetch and parse a public GeoJSON asset with the browser's HTTP cache enabled */
+async function fetchMapGeoJson(url) {
+  const response = await fetch(url, { cache: "force-cache" });
+  if (!response.ok) {
+    throw new Error(`Map data request failed with status ${response.status}`);
+  }
+  return response.json();
 }
 
 /* Draw subtle latitude and longitude grid lines on the flat world map */
 function renderMapGraticules() {
   mapGraticulesLayer.innerHTML = "";
-  for (let lon = -150; lon <= 150; lon += 30) {
-    const { x } = projectLonLat(lon, 0);
+  for (let longitude = -150; longitude <= 150; longitude += 30) {
+    const { x } = projectLonLat(longitude, 0);
     const line = document.createElementNS(SVG_NS, "line");
     line.setAttribute("x1", x.toFixed(1));
     line.setAttribute("y1", "0");
@@ -835,8 +1200,9 @@ function renderMapGraticules() {
     line.setAttribute("class", "map-graticule-line");
     mapGraticulesLayer.appendChild(line);
   }
-  for (let lat = -60; lat <= 60; lat += 30) {
-    const { y } = projectLonLat(0, lat);
+
+  for (let latitude = -60; latitude <= 60; latitude += 30) {
+    const { y } = projectLonLat(0, latitude);
     const line = document.createElementNS(SVG_NS, "line");
     line.setAttribute("x1", "0");
     line.setAttribute("y1", y.toFixed(1));
@@ -847,21 +1213,61 @@ function renderMapGraticules() {
   }
 }
 
-/* Render clickable SVG country shapes onto the flat world map */
+/* Show the Persian country name beside the pointer before a country is clicked */
+function showMapCountryTooltip(country, event) {
+  if (!mapCountryTooltip) return;
+
+  const viewportRect = mapViewport.getBoundingClientRect();
+  let left = 0;
+  let top = 0;
+
+  if (event && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+    left = event.clientX - viewportRect.left + 12;
+    top = event.clientY - viewportRect.top + 12;
+  } else if (event && event.currentTarget) {
+    const targetRect = event.currentTarget.getBoundingClientRect();
+    left = targetRect.left - viewportRect.left + targetRect.width / 2;
+    top = targetRect.top - viewportRect.top + targetRect.height / 2;
+  }
+
+  mapCountryTooltip.textContent = country.nameFa;
+  mapCountryTooltip.hidden = false;
+  const tooltipWidth = mapCountryTooltip.offsetWidth || 120;
+  const tooltipHeight = mapCountryTooltip.offsetHeight || 34;
+  left = Math.max(8, Math.min(left, viewportRect.width - tooltipWidth - 8));
+  top = Math.max(8, Math.min(top, viewportRect.height - tooltipHeight - 8));
+  mapCountryTooltip.style.left = `${left}px`;
+  mapCountryTooltip.style.top = `${top}px`;
+}
+
+/* Hide the country tooltip on pointer exit, blur, or country selection */
+function hideMapCountryTooltip() {
+  if (!mapCountryTooltip) return;
+  mapCountryTooltip.hidden = true;
+  mapCountryTooltip.textContent = "";
+}
+
+/* Render clickable Natural Earth country polygons and their accessible tooltips */
 function renderWorldCountries() {
   mapCountriesLayer.innerHTML = "";
-  WORLD_COUNTRIES.forEach((country) => {
-    const geometry = buildCountryGeometry(country.polygons);
-    country.bbox = geometry.bbox;
 
+  WORLD_COUNTRIES.forEach((country) => {
     const path = document.createElementNS(SVG_NS, "path");
-    path.setAttribute("d", geometry.d);
+    path.setAttribute("d", country.path || buildCountryGeometry(country.polygons || [], 1).d);
     path.setAttribute("class", "map-country");
+    path.setAttribute("fill-rule", "evenodd");
     path.setAttribute("tabindex", "0");
     path.setAttribute("role", "button");
     path.setAttribute("aria-label", country.nameFa);
+    path.setAttribute("title", country.nameFa);
     path.dataset.countryId = country.id;
+    path.dataset.countryIso2 = country.iso2 || "";
 
+    path.addEventListener("pointerenter", (event) => showMapCountryTooltip(country, event));
+    path.addEventListener("pointermove", (event) => showMapCountryTooltip(country, event));
+    path.addEventListener("pointerleave", hideMapCountryTooltip);
+    path.addEventListener("focus", (event) => showMapCountryTooltip(country, event));
+    path.addEventListener("blur", hideMapCountryTooltip);
     path.addEventListener("click", () => handleCountryClick(country));
     path.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
@@ -878,7 +1284,6 @@ function renderWorldCountries() {
 function applyMapTransform(centerX, centerY, scale) {
   const nx = centerX / MAP_WIDTH;
   const ny = centerY / MAP_HEIGHT;
-
   const minTxPct = -(scale - 1) * 100;
   const minTyPct = -(scale - 1) * 100;
   const txPct = Math.max(minTxPct, Math.min(0, (0.5 - nx * scale) * 100));
@@ -889,32 +1294,64 @@ function applyMapTransform(centerX, centerY, scale) {
   mapStage.style.transform = `translate(${txPct}%, ${tyPct}%) scale(${scale})`;
 }
 
-/* Apply a smooth CSS transform zoom to fit the given country bounding box */
+/* Fit the largest connected country component with extra room for very small states */
 function zoomMapToCountry(country) {
-  const { minX, minY, maxX, maxY } = country.bbox;
-  const boxWidth = Math.max(maxX - minX, 24);
-  const boxHeight = Math.max(maxY - minY, 18);
+  const bounds = country.zoomBbox || country.bbox;
+  if (!bounds) return;
 
-  const scaleX = MAP_WIDTH / (boxWidth * 1.65);
-  const scaleY = MAP_HEIGHT / (boxHeight * 1.65);
-  const scale = Math.max(1.8, Math.min(8, Math.min(scaleX, scaleY)));
-
-  const centerX = (minX + maxX) / 2;
-  const centerY = (minY + maxY) / 2;
+  const boxWidth = Math.max(bounds.maxX - bounds.minX, 5);
+  const boxHeight = Math.max(bounds.maxY - bounds.minY, 5);
+  const isTinyCountry = boxWidth < 18 && boxHeight < 18;
+  const paddingFactor = isTinyCountry ? 1.28 : 1.42;
+  const scaleX = MAP_WIDTH / (boxWidth * paddingFactor);
+  const scaleY = MAP_HEIGHT / (boxHeight * paddingFactor);
+  const scale = Math.max(1.6, Math.min(10, Math.min(scaleX, scaleY)));
+  const centerX = (bounds.minX + bounds.maxX) / 2;
+  const centerY = (bounds.minY + bounds.maxY) / 2;
   applyMapTransform(centerX, centerY, scale);
 }
 
-/* Highlight matching country if found and smoothly zoom the map to a searched city */
+/* Match geocoding results by ISO code instead of translated country-name spelling */
+function findCountryForCity(city) {
+  const iso2 = normalizeIso2(city.country_code || city.countryCode);
+  if (iso2) {
+    const byCode = WORLD_COUNTRIES.find((country) => country.iso2 === iso2);
+    if (byCode) {
+      if (city.country) {
+        WORLD_COUNTRIES.filter((country) => country.iso2 === iso2).forEach((country) => {
+          country.nameFa = city.country;
+        });
+        mapCountriesLayer.querySelectorAll(".map-country").forEach((path) => {
+          if (path.dataset.countryIso2 === iso2) {
+            path.setAttribute("aria-label", city.country);
+            path.setAttribute("title", city.country);
+          }
+        });
+      }
+      return byCode;
+    }
+  }
+
+  const countryName = String(city.country || "").trim();
+  return WORLD_COUNTRIES.find((country) => country.nameFa === countryName) || null;
+}
+
+/* Highlight the correct country and focus the map on a city selected by search */
 function focusCityOnMap(city, weatherData) {
   hideMapCityPopup();
+  hideMapCountryTooltip();
   mapCitiesLayer.innerHTML = "";
 
-  const matchedCountry = WORLD_COUNTRIES.find((c) => c.nameFa === city.country);
+  const matchedCountry = findCountryForCity(city);
+  const matchedIso2 = normalizeIso2(city.country_code || city.countryCode) || (matchedCountry && matchedCountry.iso2);
   activeCountryId = matchedCountry ? matchedCountry.id : null;
 
   const countryPaths = mapCountriesLayer.querySelectorAll(".map-country");
-  countryPaths.forEach((el) => {
-    el.classList.toggle("is-active", matchedCountry && el.dataset.countryId === matchedCountry.id);
+  countryPaths.forEach((element) => {
+    const isActive = matchedIso2
+      ? element.dataset.countryIso2 === matchedIso2
+      : matchedCountry && element.dataset.countryId === matchedCountry.id;
+    element.classList.toggle("is-active", Boolean(isActive));
   });
 
   const { x, y } = projectLonLat(city.longitude, city.latitude);
@@ -924,12 +1361,12 @@ function focusCityOnMap(city, weatherData) {
   mapTitle.textContent = `موقعیت ${city.name} روی نقشه`;
   mapSubtitle.textContent = "برای مشاهده جزئیات کامل، نشانگر را روی شهر ببرید.";
 
-  const countryLabel = city.country || (matchedCountry ? matchedCountry.nameFa : "");
+  const countryLabel = (matchedCountry && matchedCountry.nameFa) || city.country || "";
   const pin = createCityPin(countryLabel, city, weatherData, true);
   mapCitiesLayer.appendChild(pin);
 }
 
-/* Reset map zoom smoothly back to the full flat world view */
+/* Reset map zoom smoothly back to the full world view */
 function resetMapZoom() {
   activeCountryId = null;
   activeMapTransform = { scale: 1, txPct: 0, tyPct: 0 };
@@ -938,12 +1375,187 @@ function resetMapZoom() {
 
   mapCitiesLayer.innerHTML = "";
   hideMapCityPopup();
+  hideMapCountryTooltip();
   mapResetBtn.hidden = true;
   mapTitle.textContent = "نقشه جهان — روی یک کشور کلیک کنید";
   mapSubtitle.textContent = "برای مشاهده وضعیت شهرها و بزرگ‌نمایی، کشور مورد نظر را انتخاب کنید.";
 
   const countryPaths = mapCountriesLayer.querySelectorAll(".map-country");
-  countryPaths.forEach((el) => el.classList.remove("is-active"));
+  countryPaths.forEach((element) => element.classList.remove("is-active"));
+}
+
+/* Calculate approximate great-circle distance for spacing city pins */
+function getDistanceKm(first, second) {
+  const radians = (degrees) => (degrees * Math.PI) / 180;
+  const latitude1 = radians(first.latitude);
+  const latitude2 = radians(second.latitude);
+  const deltaLatitude = radians(second.latitude - first.latitude);
+  const deltaLongitude = radians(second.longitude - first.longitude);
+  const haversine =
+    Math.sin(deltaLatitude / 2) ** 2 +
+    Math.cos(latitude1) * Math.cos(latitude2) * Math.sin(deltaLongitude / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(Math.max(0, 1 - haversine)));
+}
+
+/* Assemble up to six major city seeds from curated entries and Natural Earth places */
+function getCountryCitySeeds(country) {
+  const curatedSeeds = Array.isArray(country.cities) ? country.cities : [];
+  const naturalEarthSeeds = POPULATED_CITY_SEEDS.get(country.iso2) || [];
+  const candidates = [...curatedSeeds, ...naturalEarthSeeds];
+
+  if (country.capital) {
+    candidates.push({ name: country.capital, population: Number.MAX_SAFE_INTEGER });
+  }
+
+  const seenNames = new Set();
+  const uniqueCandidates = candidates.filter((seed) => {
+    const name = String(seed.name || "").trim();
+    const key = name.toLocaleLowerCase();
+    if (!name || seenNames.has(key)) return false;
+    seenNames.add(key);
+    return true;
+  });
+
+  uniqueCandidates.sort((first, second) => {
+    const firstCurated = curatedSeeds.includes(first) ? 1 : 0;
+    const secondCurated = curatedSeeds.includes(second) ? 1 : 0;
+    if (firstCurated !== secondCurated) return secondCurated - firstCurated;
+
+    const firstPriority =
+      (first.isCapital ? 100 : 0) +
+      (first.isMegaCity ? 30 : 0) +
+      (first.isWorldCity ? 20 : 0) +
+      (Number.isFinite(Number(first.scaleRank)) ? Math.max(0, 10 - Number(first.scaleRank)) : 0);
+    const secondPriority =
+      (second.isCapital ? 100 : 0) +
+      (second.isMegaCity ? 30 : 0) +
+      (second.isWorldCity ? 20 : 0) +
+      (Number.isFinite(Number(second.scaleRank)) ? Math.max(0, 10 - Number(second.scaleRank)) : 0);
+    if (firstPriority !== secondPriority) return secondPriority - firstPriority;
+    return Number(second.population || 0) - Number(first.population || 0);
+  });
+
+  const bounds = country.bbox || { minX: 0, minY: 0, maxX: MAP_WIDTH, maxY: MAP_HEIGHT };
+  const approximateArea =
+    ((bounds.maxX - bounds.minX) * 360 / MAP_WIDTH) *
+    ((bounds.maxY - bounds.minY) * 180 / MAP_HEIGHT);
+  const minimumDistanceKm = Math.max(8, Math.min(60, Math.sqrt(Math.max(0, approximateArea)) * 4));
+  const selected = [];
+  const deferred = [];
+
+  uniqueCandidates.forEach((seed) => {
+    if (!Number.isFinite(Number(seed.latitude)) || !Number.isFinite(Number(seed.longitude))) {
+      deferred.push(seed);
+      return;
+    }
+
+    const isFarEnough = selected.every((existing) => {
+      if (
+        !Number.isFinite(Number(existing.latitude)) ||
+        !Number.isFinite(Number(existing.longitude))
+      ) {
+        return true;
+      }
+      return getDistanceKm(seed, existing) >= minimumDistanceKm;
+    });
+
+    if (isFarEnough && selected.length < MAX_MAP_CITIES_PER_COUNTRY) {
+      selected.push(seed);
+    } else {
+      deferred.push(seed);
+    }
+  });
+
+  /* Relax spacing only when needed so countries with several mapped cities retain coverage */
+  for (const seed of deferred) {
+    if (selected.length >= Math.min(3, uniqueCandidates.length)) break;
+    if (selected.length < MAX_MAP_CITIES_PER_COUNTRY) selected.push(seed);
+  }
+
+  return selected.slice(0, MAX_MAP_CITIES_PER_COUNTRY);
+}
+
+/* Localize a Natural Earth city name using Open-Meteo's Persian geocoding response */
+function updateCountryNameFromGeocoding(country, localizedName) {
+  const name = String(localizedName || "").trim();
+  if (!name) return;
+
+  const affectedCountries = country.iso2
+    ? WORLD_COUNTRIES.filter((item) => item.iso2 === country.iso2)
+    : [country];
+  affectedCountries.forEach((item) => {
+    item.nameFa = name;
+  });
+
+  mapCountriesLayer.querySelectorAll(".map-country").forEach((path) => {
+    const isSameCountry = country.iso2
+      ? path.dataset.countryIso2 === country.iso2
+      : path.dataset.countryId === country.id;
+    if (isSameCountry) {
+      path.setAttribute("aria-label", name);
+      path.setAttribute("title", name);
+    }
+  });
+}
+
+/* Geocode one city in Persian and keep the country's Open-Meteo label in sync */
+async function geocodeMapCity(seed, country) {
+  const cacheKey = `${country.iso2 || country.id}:${String(seed.name).toLocaleLowerCase()}`;
+  if (MAP_CITY_GEOCODE_CACHE.has(cacheKey)) {
+    return MAP_CITY_GEOCODE_CACHE.get(cacheKey);
+  }
+
+  const request = (async () => {
+    let match = null;
+    try {
+      const results = await searchCities(seed.name, country.iso2 || "");
+      const candidates = country.iso2
+        ? results.filter((result) => normalizeIso2(result.country_code) === country.iso2)
+        : results;
+
+      if (candidates.length > 0) {
+        candidates.sort((first, second) => {
+          if (
+            Number.isFinite(Number(seed.latitude)) &&
+            Number.isFinite(Number(seed.longitude))
+          ) {
+            return getDistanceKm(seed, first) - getDistanceKm(seed, second);
+          }
+          return 0;
+        });
+        match = candidates[0];
+        updateCountryNameFromGeocoding(country, match.country);
+      }
+    } catch (error) {
+      /* Keep the Natural Earth seed as a fallback when geocoding is unavailable */
+    }
+
+    const latitude = match ? Number(match.latitude) : Number(seed.latitude);
+    const longitude = match ? Number(match.longitude) : Number(seed.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      return null;
+    }
+
+    return {
+      name: (match && match.name) || seed.name,
+      country: country.nameFa,
+      country_code: country.iso2 || (match && match.country_code) || "",
+      latitude,
+      longitude,
+    };
+  })();
+
+  MAP_CITY_GEOCODE_CACHE.set(cacheKey, request);
+  return request;
+}
+
+/* Return localized city coordinates for a country, capped to keep requests responsive */
+async function getCountryCities(country) {
+  const seeds = getCountryCitySeeds(country);
+  const localizedCities = await Promise.all(
+    seeds.map((seed) => geocodeMapCity(seed, country))
+  );
+  return localizedCities.filter(Boolean);
 }
 
 /* Fetch current weather for a city using the 30-minute coordinate cache when fresh */
@@ -992,13 +1604,12 @@ function showMapCityPopup(countryLabel, city, weatherData) {
   mapCityPopup.append(title, condition, tempRow, apparentRow, humidityRow, windRow);
   mapCityPopup.hidden = false;
 
-  // Compute screen coordinates inside mapViewport and clamp inside edges
+  /* Compute screen coordinates inside mapViewport and clamp inside the viewport */
   const { x, y } = projectLonLat(city.longitude, city.latitude);
   const nx = x / MAP_WIDTH;
   const ny = y / MAP_HEIGHT;
   const vx = nx * activeMapTransform.scale + activeMapTransform.txPct / 100;
   const vy = ny * activeMapTransform.scale + activeMapTransform.tyPct / 100;
-
   const viewportRect = mapViewport.getBoundingClientRect();
   const popupWidth = mapCityPopup.offsetWidth || 200;
   const popupHeight = mapCityPopup.offsetHeight || 130;
@@ -1011,36 +1622,36 @@ function showMapCityPopup(countryLabel, city, weatherData) {
 
   let top = vy * viewportRect.height - popupHeight / 2;
   top = Math.max(8, Math.min(top, viewportRect.height - popupHeight - 8));
-
   mapCityPopup.style.left = `${left}px`;
   mapCityPopup.style.top = `${top}px`;
 }
 
-/* Hide the floating map city detail popup */
+/* Hide the floating city-weather popup */
 function hideMapCityPopup() {
   mapCityPopup.hidden = true;
   mapCityPopup.innerHTML = "";
 }
 
-/* Create a map city pin element with hover popup and click-to-load behavior */
+/* Create a city pin with a weather popup and click-to-load behavior */
 function createCityPin(countryLabel, city, weatherData, isHighlighted = false) {
   const { x, y } = projectLonLat(city.longitude, city.latitude);
   const weatherInfo = getWeatherInfo(weatherData.current.weather_code);
-
   const pin = document.createElement("button");
   pin.type = "button";
   pin.className = isHighlighted ? "map-city-pin is-highlighted" : "map-city-pin";
   pin.style.left = `${(x / MAP_WIDTH) * 100}%`;
   pin.style.top = `${(y / MAP_HEIGHT) * 100}%`;
+  pin.setAttribute("aria-label", `${city.name}، ${weatherInfo.description}`);
+  pin.title = `${city.name} — ${weatherInfo.description}`;
 
   const iconSpan = document.createElement("span");
   iconSpan.setAttribute("aria-hidden", "true");
   iconSpan.textContent = weatherInfo.icon;
 
   const labelSpan = document.createElement("span");
-  labelSpan.textContent = `${city.name} • ${weatherInfo.description}`;
-
+  labelSpan.textContent = city.name;
   pin.append(iconSpan, labelSpan);
+
   pin.addEventListener("mouseenter", () => showMapCityPopup(countryLabel, city, weatherData));
   pin.addEventListener("focus", () => showMapCityPopup(countryLabel, city, weatherData));
   pin.addEventListener("mouseleave", hideMapCityPopup);
@@ -1051,6 +1662,7 @@ function createCityPin(countryLabel, city, weatherData, isHighlighted = false) {
       {
         name: city.name,
         country: countryLabel,
+        country_code: city.country_code || "",
         latitude: city.latitude,
         longitude: city.longitude,
       },
@@ -1061,58 +1673,122 @@ function createCityPin(countryLabel, city, weatherData, isHighlighted = false) {
   return pin;
 }
 
-/* Render city weather pins over the selected country */
+/* Render successful weather responses as city pins over the selected country */
 function renderCountryCities(country, cityWeatherPairs) {
   mapCitiesLayer.innerHTML = "";
-
   cityWeatherPairs.forEach(({ city, weatherData }) => {
     const pin = createCityPin(country.nameFa, city, weatherData, false);
     mapCitiesLayer.appendChild(pin);
   });
 }
 
-/* Handle clicking a country on the flat world map: zoom in and load city statuses */
+/* Handle a country click: zoom in, localize its cities, and load their current weather */
 async function handleCountryClick(country) {
   activeCountryId = country.id;
+  hideMapCountryTooltip();
   hideMapCityPopup();
   mapCitiesLayer.innerHTML = "";
 
   const countryPaths = mapCountriesLayer.querySelectorAll(".map-country");
-  countryPaths.forEach((el) => {
-    el.classList.toggle("is-active", el.dataset.countryId === country.id);
+  countryPaths.forEach((element) => {
+    element.classList.toggle("is-active", element.dataset.countryId === country.id);
   });
 
   zoomMapToCountry(country);
   mapResetBtn.hidden = false;
   mapTitle.textContent = `وضعیت هوای شهرهای ${country.nameFa}`;
-  mapSubtitle.textContent = "در حال دریافت وضعیت شهرها... (برای جزئیات بیشتر نشانگر را روی هر شهر ببرید)";
+  mapSubtitle.textContent = "در حال آماده‌سازی شهرهای اصلی و دریافت وضعیت هوا...";
 
   try {
-    const results = await Promise.all(
-      country.cities.map(async (city) => ({
-        city,
-        weatherData: await getCityWeatherCached(city.latitude, city.longitude),
-      }))
-    );
+    const cities = await getCountryCities(country);
+    if (activeCountryId !== country.id) return;
+    mapTitle.textContent = `وضعیت هوای شهرهای ${country.nameFa}`;
 
-    if (activeCountryId !== country.id) {
+    if (cities.length === 0) {
+      mapSubtitle.textContent = "برای این کشور شهر قابل‌نمایشی در داده‌های نقشه پیدا نشد.";
       return;
     }
 
-    renderCountryCities(country, results);
-    mapSubtitle.textContent = "برای جزئیات بیشتر نشانگر را روی هر شهر ببرید یا برای پیش‌بینی هفت‌روزه روی آن کلیک کنید.";
+    const weatherResults = await Promise.all(
+      cities.map(async (city) => {
+        try {
+          return {
+            city,
+            weatherData: await getCityWeatherCached(city.latitude, city.longitude),
+          };
+        } catch (error) {
+          return null;
+        }
+      })
+    );
+
+    if (activeCountryId !== country.id) return;
+    const successfulResults = weatherResults.filter(Boolean);
+    renderCountryCities(country, successfulResults);
+
+    if (successfulResults.length === 0) {
+      mapSubtitle.textContent = "نام شهرها پیدا شد، اما دریافت وضعیت هوا با خطا مواجه شد.";
+      return;
+    }
+
+    mapSubtitle.textContent = `${successfulResults.length} شهر مهم نمایش داده می‌شود. برای جزئیات، نشانگر هر شهر را لمس کنید یا برای پیش‌بینی هفت‌روزه روی آن کلیک کنید.`;
   } catch (error) {
     if (activeCountryId === country.id) {
-      mapSubtitle.textContent = "دریافت وضعیت شهرهای این کشور با خطا مواجه شد.";
+      mapSubtitle.textContent = "دریافت اطلاعات شهرهای این کشور با خطا مواجه شد. اتصال اینترنت را بررسی کنید.";
     }
   }
 }
 
-/* Initialize the interactive flat world map on page load */
-function initWorldMap() {
+/* Load Natural Earth country polygons and populated places without adding project files */
+async function initWorldMap() {
   renderMapGraticules();
-  renderWorldCountries();
   mapResetBtn.addEventListener("click", resetMapZoom);
+  mapSubtitle.textContent = "در حال بارگذاری مرزهای دقیق کشورها...";
+
+  try {
+    const countriesGeoJson = await fetchMapGeoJson(NATURAL_EARTH_COUNTRIES_URL);
+    const parsedCountries = parseNaturalEarthCountries(countriesGeoJson);
+    if (parsedCountries.length === 0) {
+      throw new Error("Natural Earth returned no valid country polygons");
+    }
+
+    let placesGeoJson = null;
+    try {
+      placesGeoJson = await fetchMapGeoJson(NATURAL_EARTH_PLACES_URL);
+    } catch (placesError) {
+      console.warn("Natural Earth populated places could not be loaded:", placesError);
+    }
+
+    WORLD_COUNTRIES = parsedCountries;
+    POPULATED_CITY_SEEDS = placesGeoJson
+      ? indexPopulatedPlaces(placesGeoJson, WORLD_COUNTRIES)
+      : new Map();
+    renderWorldCountries();
+
+    if (lastLoadedCity && lastLoadedWeather) {
+      focusCityOnMap(lastLoadedCity, lastLoadedWeather);
+    }
+    mapSubtitle.textContent = "برای مشاهده وضعیت شهرها و بزرگ‌نمایی، کشور مورد نظر را انتخاب کنید.";
+  } catch (error) {
+    console.warn("Natural Earth map data could not be loaded; using the offline fallback:", error);
+    WORLD_COUNTRIES = LEGACY_WORLD_COUNTRIES.map((country) => {
+      const geometry = buildCountryGeometry(country.polygons || [], 1);
+      return {
+        ...country,
+        iso2: country.id,
+        iso3: "",
+        uid: country.id,
+        path: geometry.d,
+        bbox: geometry.bbox,
+        zoomBbox: geometry.zoomBbox,
+      };
+    });
+    renderWorldCountries();
+    if (lastLoadedCity && lastLoadedWeather) {
+      focusCityOnMap(lastLoadedCity, lastLoadedWeather);
+    }
+    mapSubtitle.textContent = "نقشه دقیق بارگذاری نشد؛ نسخه آفلاین محدود نمایش داده شده است. اتصال اینترنت را بررسی کنید.";
+  }
 }
 
 initWorldMap();

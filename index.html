@@ -90,7 +90,7 @@
       <div id="forecast-grid" class="forecast-grid"></div>
     </section>
 
-    <!-- Interactive flat world map with country zoom and city weather pins -->
+    <!-- Interactive Natural Earth world map with country zoom and city weather pins -->
     <section id="world-map-section" class="world-map-section" aria-label="نقشه تعاملی جهان">
       <div class="map-header">
         <div>
@@ -109,12 +109,25 @@
             role="img"
             aria-label="نقشه مسطح جهان"
           >
+            <defs>
+              <linearGradient id="ocean-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#eef6f5"></stop>
+                <stop offset="48%" stop-color="#d7e8eb"></stop>
+                <stop offset="100%" stop-color="#b9d4df"></stop>
+              </linearGradient>
+              <radialGradient id="ocean-glow" cx="50%" cy="42%" r="72%">
+                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"></stop>
+                <stop offset="100%" stop-color="#ffffff" stop-opacity="0"></stop>
+              </radialGradient>
+            </defs>
             <rect class="map-ocean" x="0" y="0" width="1000" height="500"></rect>
+            <rect x="0" y="0" width="1000" height="500" fill="url(#ocean-glow)"></rect>
             <g id="map-graticules-layer" class="map-graticules"></g>
             <g id="map-countries-layer" class="map-countries"></g>
           </svg>
           <div id="map-cities-layer" class="map-cities-layer"></div>
         </div>
+        <div id="map-country-tooltip" class="map-country-tooltip" role="tooltip" hidden></div>
         <div id="map-city-popup" class="map-city-popup" dir="rtl" role="tooltip" hidden></div>
       </div>
     </section>
