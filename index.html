@@ -12,7 +12,7 @@
 </head>
 <body>
   <main class="app-container">
-    <!-- سرصفحه شامل عنوان برنامه و دکمه تغییر یکای دما -->
+    <!-- App header containing the title and temperature unit toggle button -->
     <header class="app-header">
       <h1 class="app-title">هوای شهر من</h1>
       <button id="unit-toggle" class="unit-toggle" type="button" aria-label="تغییر یکای دما بین سلسیوس و فارنهایت">
@@ -20,7 +20,7 @@
       </button>
     </header>
 
-    <!-- بخش ۱: فرم جستجوی شهر -->
+    <!-- Section 1: City search form -->
     <section class="search-section" aria-label="جستجوی شهر">
       <form id="search-form" class="search-form" novalidate>
         <label class="visually-hidden" for="city-input">نام شهر</label>
@@ -34,23 +34,23 @@
         <button id="search-btn" class="search-btn" type="submit">جستجو</button>
       </form>
 
-      <!-- دکمه‌های پنج شهر آخر مشاهده‌شده زیر فرم جستجو -->
+      <!-- Recent 5 viewed cities quick buttons below the search form -->
       <div id="recent-cities-section" class="recent-cities-section" hidden>
         <span class="recent-label">شهرهای اخیر:</span>
         <div id="recent-cities-list" class="recent-cities-list"></div>
       </div>
     </section>
 
-    <!-- ناحیه نمایش پیام‌ها، خطاها و وضعیت حافظه موقت -->
+    <!-- Dedicated area for status notices, cache messages, and errors -->
     <div id="status-message" class="status-message" role="status" aria-live="polite" hidden></div>
 
-    <!-- بخش ۲: فهرست انتخاب شهر در صورت وجود بیش از یک نتیجه -->
+    <!-- Section 2: City selection list when multiple matches are returned -->
     <section id="city-selection-section" class="city-selection" aria-label="انتخاب شهر" hidden>
       <h2 class="section-title">نتایج جستجو — یک شهر را انتخاب کنید:</h2>
       <ul id="city-list" class="city-list"></ul>
     </section>
 
-    <!-- بخش ۳: کارت بزرگ وضعیت هوای فعلی -->
+    <!-- Section 3: Large current weather card -->
     <section id="current-weather-card" class="current-weather is-day" aria-label="وضعیت هوای فعلی" hidden>
       <div class="current-header">
         <div>
@@ -84,7 +84,7 @@
       </div>
     </section>
 
-    <!-- بخش ۴: پیش‌بینی هفت روز آینده -->
+    <!-- Section 4: Seven-day forecast section -->
     <section id="forecast-section" class="forecast-section" aria-label="پیش‌بینی هفت روز آینده" hidden>
       <h2 class="section-title">پیش‌بینی هفت روز آینده</h2>
       <div id="forecast-grid" class="forecast-grid"></div>
