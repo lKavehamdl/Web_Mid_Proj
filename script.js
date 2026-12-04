@@ -142,7 +142,22 @@ async function searchCities(cityName, countryCode = "") {
   if (!Array.isArray(data.results) || data.results.length === 0) {
     return [];
   }
-  return data.results;
+
+  // The geocoding API can return the same city under multiple feature codes.
+  // Those entries have the same visible name and region, so keep the first
+  // (best-ranked) result for each city.
+  const seenCities = new Set();
+  return data.results.filter((city) => {
+    const identity = [city.name, city.admin1, city.country_code || city.country]
+      .filter(Boolean)
+      .map((part) => String(part).trim().toLocaleLowerCase())
+      .join("|");
+    if (seenCities.has(identity)) {
+      return false;
+    }
+    seenCities.add(identity);
+    return true;
+  });
 }
 
 /* Fetch current weather and 7-day forecast from Open-Meteo for coordinates */
